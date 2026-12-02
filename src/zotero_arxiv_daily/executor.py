@@ -1,3 +1,4 @@
+from collections import ChainMap
 import os
 import time
 from types import SimpleNamespace
@@ -282,6 +283,10 @@ class Executor:
             reranked_papers = self.reranker.rerank(all_papers, corpus)
             reranked_papers = reranked_papers[:self.config.executor.max_paper_num]
             logger.info("Generating TLDR and affiliations...")
+            llm_params = self.config.llm
+            if self.use_local_llm:
+                # api_mode selects the remote endpoint; llama.cpp uses chat completions.
+                llm_params = ChainMap({"api_mode": "chat_completion"}, llm_params)
             local_llm_deadline = None
             if self.use_local_llm and self.local_llm_max_seconds > 0:
                 local_llm_deadline = time.monotonic() + self.local_llm_max_seconds
@@ -294,7 +299,7 @@ class Executor:
                         f"Stop after {paper_index - 1}/{len(reranked_papers)} papers."
                     )
                     break
-                p.generate_tldr(self.openai_client, self.config.llm)
+                p.generate_tldr(self.openai_client, llm_params)
 
                 if local_llm_deadline is not None and time.monotonic() >= local_llm_deadline:
                     logger.warning(
@@ -303,7 +308,7 @@ class Executor:
                     )
                     break
 
-                p.generate_affiliations(self.openai_client, self.config.llm)
+                p.generate_affiliations(self.openai_client, llm_params)
         elif not self.config.executor.send_empty:
             logger.info("No new papers found. No email will be sent.")
             return

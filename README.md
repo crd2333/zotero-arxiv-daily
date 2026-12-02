@@ -90,6 +90,7 @@ llm:
   api:
     key: ${oc.env:OPENAI_API_KEY}
     base_url: ${oc.env:OPENAI_API_BASE}
+  api_mode: chat_completion # Set to response for the Responses API.
   generation_kwargs:
     model: gpt-4o-mini
 
@@ -103,6 +104,9 @@ executor:
   source: ['arxiv']
 ```
 Set `source.arxiv.include_cross_list: true` if you want cross-listed papers included.
+
+Set `llm.api_mode: response` to use a remote provider that supports the OpenAI Responses API. The local llama.cpp backend continues to use chat completions.
+
 >[!NOTE]
 > `${oc.env:XXX,yyy}` means the value of the environment variable `XXX`. If the variable is not set, the default value `yyy` will be used.
 
@@ -135,8 +139,9 @@ llm:
   api:
     key: ??? # API Key of your LLM API. Example: sk-xxx
     base_url: ??? # API URL of your LLM API. Example: https://api.openai.com/v1
+  api_mode: chat_completion # Remote LLM API: chat_completion or response.
   generation_kwargs:
-  # Arguments for the LLM API. See [here](https://platform.openai.com/docs/api-reference/chat/create) for more details.
+  # Arguments for the selected LLM API.
     max_tokens: 16384
     model: ???
   language: English # Preferred language for the TL;DR. Example: English

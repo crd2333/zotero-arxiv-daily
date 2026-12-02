@@ -257,14 +257,18 @@ def test_fetch_zotero_corpus_paper_with_zero_collections(config, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_run_end_to_end(config, monkeypatch):
+@pytest.mark.parametrize(
+    ("api_mode", "use_local", "expected_endpoint"),
+    [("chat_completion", False, "chat"), ("response", False, "response"), ("response", True, "local")],
+)
+def test_run_end_to_end(config, monkeypatch, api_mode, use_local, expected_endpoint):
     """Full pipeline: Zotero fetch -> filter -> retrieve -> rerank -> TLDR -> email."""
     import smtplib
+    from types import SimpleNamespace
 
     from omegaconf import open_dict
 
     from tests.canned_responses import (
-        make_sample_corpus,
         make_sample_paper,
         make_stub_openai_client,
         make_stub_smtp,
@@ -276,6 +280,8 @@ def test_run_end_to_end(config, monkeypatch):
         config.executor.source = ["arxiv"]
         config.executor.reranker = "api"
         config.executor.send_empty = False
+        config.llm.api_mode = api_mode
+    monkeypatch.setenv("USE_LLM_API", "1" if use_local else "0")
 
     # 1. Stub pyzotero
     stub_zot = make_stub_zotero_client()
@@ -283,12 +289,29 @@ def test_run_end_to_end(config, monkeypatch):
 
     # 2. Stub OpenAI (for reranker + TLDR/affiliations)
     stub_client = make_stub_openai_client()
+    calls = []
+
+    def track(endpoint, create):
+        def traced_create(**kwargs):
+            calls.append(endpoint)
+            return create(**kwargs)
+        return traced_create
+
+    create_chat = stub_client.chat.completions.create
+    stub_client.chat.completions.create = track("chat", create_chat)
+    stub_client.responses.create = track("response", stub_client.responses.create)
+    monkeypatch.setattr(
+        LocalLLMClient, "_load_model",
+        lambda self: SimpleNamespace(create_chat_completion_openai_v1=track("local", create_chat)),
+    )
     monkeypatch.setattr("zotero_arxiv_daily.executor.OpenAI", lambda **kw: stub_client)
     monkeypatch.setattr("zotero_arxiv_daily.reranker.api.OpenAI", lambda **kw: stub_client)
     retrieved = [
         make_sample_paper(title="E2E Paper 1", score=None),
         make_sample_paper(title="E2E Paper 2", score=None),
     ]
+    for paper in retrieved:
+        monkeypatch.setattr(paper, "_generate_tldr_from_semantic_scholar", lambda: None)
 
     # Import to register the arxiv retriever
     import zotero_arxiv_daily.retriever.arxiv_retriever  # noqa: F401
@@ -313,6 +336,8 @@ def test_run_end_to_end(config, monkeypatch):
     executor.run()
 
     # Assertions
+    assert calls == [expected_endpoint] * 4  # TLDR + affiliations for each paper
+    assert config.llm.api_mode == api_mode
     assert len(sent) == 1, "Email should have been sent"
     _, _, email_body = sent[0]
     assert "text/html" in email_body

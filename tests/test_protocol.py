@@ -1,5 +1,7 @@
 """Tests for zotero_arxiv_daily.protocol: Paper.generate_tldr, Paper.generate_affiliations."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from tests.canned_responses import make_sample_paper, make_stub_openai_client
@@ -18,7 +20,9 @@ def llm_params():
 # ---------------------------------------------------------------------------
 
 
-def test_tldr_returns_response(llm_params, monkeypatch):
+@pytest.mark.parametrize("api_mode", ["chat_completion", "response"])
+def test_tldr_returns_response(llm_params, api_mode, monkeypatch):
+    llm_params["api_mode"] = api_mode
     client = make_stub_openai_client()
     paper = make_sample_paper()
     monkeypatch.setattr(paper, "_generate_tldr_from_semantic_scholar", lambda: None)
@@ -40,8 +44,6 @@ def test_tldr_falls_back_to_abstract_on_error(llm_params, monkeypatch):
     monkeypatch.setattr(paper, "_generate_tldr_from_semantic_scholar", lambda: None)
 
     # Client whose create() raises
-    from types import SimpleNamespace
-
     broken_client = SimpleNamespace(
         chat=SimpleNamespace(
             completions=SimpleNamespace(create=lambda **kw: (_ for _ in ()).throw(RuntimeError("API down")))
@@ -59,9 +61,9 @@ def test_tldr_truncates_long_prompt(llm_params):
     assert result is not None
 
 
-def test_tldr_prefers_semantic_scholar_when_available(llm_params, monkeypatch):
-    from types import SimpleNamespace
-
+@pytest.mark.parametrize("api_mode", ["chat_completion", "response"])
+def test_tldr_prefers_semantic_scholar_when_available(llm_params, api_mode, monkeypatch):
+    llm_params["api_mode"] = api_mode
     paper = make_sample_paper()
     monkeypatch.setattr(paper, "_generate_tldr_from_semantic_scholar", lambda: "Semantic Scholar TLDR")
 
@@ -76,12 +78,41 @@ def test_tldr_prefers_semantic_scholar_when_available(llm_params, monkeypatch):
     assert paper.tldr == "Semantic Scholar TLDR"
 
 
+@pytest.mark.parametrize("explicit_max_output_tokens", [None, 123])
+def test_response_mode_maps_max_tokens(llm_params, explicit_max_output_tokens):
+    received_kwargs = {}
+
+    def create_response(**kwargs):
+        received_kwargs.update(kwargs)
+        return SimpleNamespace(output_text="Summary")
+
+    client = SimpleNamespace(responses=SimpleNamespace(create=create_response))
+    llm_params["api_mode"] = "response"
+    if explicit_max_output_tokens is not None:
+        llm_params["generation_kwargs"]["max_output_tokens"] = explicit_max_output_tokens
+    paper = make_sample_paper(source="other")
+
+    assert paper.generate_tldr(client, llm_params) == "Summary"
+    assert received_kwargs["max_output_tokens"] == (explicit_max_output_tokens or 16384)
+    assert "max_tokens" not in received_kwargs
+    assert llm_params["generation_kwargs"]["max_tokens"] == 16384
+
+
+def test_invalid_api_mode_falls_back_to_abstract(llm_params):
+    llm_params["api_mode"] = "invalid"
+    paper = make_sample_paper(source="other")
+
+    assert paper.generate_tldr(make_stub_openai_client(), llm_params) == paper.abstract
+
+
 # ---------------------------------------------------------------------------
 # generate_affiliations
 # ---------------------------------------------------------------------------
 
 
-def test_affiliations_returns_parsed_list(llm_params):
+@pytest.mark.parametrize("api_mode", ["chat_completion", "response"])
+def test_affiliations_returns_parsed_list(llm_params, api_mode):
+    llm_params["api_mode"] = api_mode
     client = make_stub_openai_client()
     paper = make_sample_paper()
     result = paper.generate_affiliations(client, llm_params)
@@ -109,7 +140,6 @@ def test_affiliations_deduplicates(llm_params):
 
 def test_affiliations_malformed_llm_output(llm_params):
     """LLM returns affiliations without JSON brackets. Should fall back gracefully."""
-    from types import SimpleNamespace
 
     def create_no_brackets(**kwargs):
         return SimpleNamespace(
@@ -132,8 +162,6 @@ def test_affiliations_malformed_llm_output(llm_params):
 
 
 def test_affiliations_error_returns_none(llm_params):
-    from types import SimpleNamespace
-
     broken_client = SimpleNamespace(
         chat=SimpleNamespace(
             completions=SimpleNamespace(create=lambda **kw: (_ for _ in ()).throw(RuntimeError("boom")))

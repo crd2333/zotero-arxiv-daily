@@ -21,6 +21,7 @@ llm:
     n_ctx: 8192
     n_threads: 4
     max_generation_seconds: ${oc.env:LOCAL_LLM_MAX_SECONDS,1800}
+  api_mode: chat_completion # Set to response for the Responses API.
   generation_kwargs:
     model: gpt-4o-mini
 

@@ -34,8 +34,9 @@ llm:
     n_ctx: 8192 # Context window used by local llama.cpp runtime.
     n_threads: 4 # CPU threads used by local llama.cpp runtime.
     max_generation_seconds: 1800 # Per-run budget for local TLDR/affiliation generation. 0 disables the budget.
+  api_mode: chat_completion # Remote LLM API: chat_completion or response.
   generation_kwargs:
-  # Arguments for the LLM API. See [here](https://platform.openai.com/docs/api-reference/chat/create) for more details.
+  # Arguments for the selected LLM API.
     max_tokens: 16384
     model: ???
   language: English # Preferred language for the TL;DR. Example: English
